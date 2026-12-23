@@ -1,0 +1,88 @@
+name: Gapino Android APK build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gapino-private-android-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Checkout private Gapino source
+        uses: actions/checkout@v4
+        with:
+          repository: MNaragh/gapino_v2
+          ref: work/gapino-superapp-redesign
+          token: ${{ secrets.GAPINO_READ_TOKEN }}
+          persist-credentials: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+      - name: Validate backend PHP syntax
+        run: |
+          php -l backend/public/index.php
+          php -l backend/public/revenue.php
+          php -l backend/bin/promote-admin.php
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android platform files if missing
+        run: |
+          if [ ! -f android/app/build.gradle ] && [ ! -f android/app/build.gradle.kts ]; then
+            flutter create --platforms=android --project-name gapino .
+          fi
+      - name: Install dependencies
+        run: flutter pub get
+      - name: Initialize Flutter Scene asset pipeline
+        run: |
+          set -o pipefail
+          printf 'n\n' | timeout 5m dart run flutter_scene:init
+          flutter pub get
+      - name: Enable Flutter GPU on Android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          marker = 'io.flutter.embedding.android.EnableFlutterGPU'
+          if marker not in s:
+              start = s.find('<application')
+              if start < 0:
+                  raise SystemExit('AndroidManifest.xml has no <application> element')
+              end = s.find('>', start)
+              if end < 0:
+                  raise SystemExit('Malformed <application> opening tag')
+              metadata = '\n        <meta-data android:name="io.flutter.embedding.android.EnableFlutterGPU" android:value="true" />'
+              s = s[:end + 1] + metadata + s[end + 1:]
+              p.write_text(s)
+          PY
+      - name: Generate launcher icon
+        run: dart run flutter_launcher_icons
+      - name: Analyze application code
+        run: flutter analyze lib --no-fatal-infos
+      - name: Run Flutter tests
+        run: flutter test --no-pub
+      - name: Build release APK
+        run: flutter build apk --release
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gapino-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
