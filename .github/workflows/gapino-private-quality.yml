@@ -1,0 +1,57 @@
+name: Gapino private source quality checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gapino-private-quality
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout private Gapino source
+        uses: actions/checkout@v4
+        with:
+          repository: MNaragh/gapino_v2
+          ref: work/gapino-superapp-redesign
+          token: ${{ secrets.GAPINO_READ_TOKEN }}
+          persist-credentials: false
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_pgsql
+          coverage: none
+      - name: Validate PHP syntax
+        run: |
+          php -l backend/public/index.php
+          find backend -name '*.php' -print0 | xargs -0 -n1 php -l
+
+  flutter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout private Gapino source
+        uses: actions/checkout@v4
+        with:
+          repository: MNaragh/gapino_v2
+          ref: work/gapino-superapp-redesign
+          token: ${{ secrets.GAPINO_READ_TOKEN }}
+          persist-credentials: false
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Resolve dependencies
+        run: flutter pub get
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+      - name: Test
+        run: flutter test
